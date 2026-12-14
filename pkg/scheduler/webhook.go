@@ -37,6 +37,7 @@ import (
 
 	"github.com/Project-HAMi/HAMi/pkg/device"
 	"github.com/Project-HAMi/HAMi/pkg/device/googletpu"
+	"github.com/Project-HAMi/HAMi/pkg/device/nvidia"
 	"github.com/Project-HAMi/HAMi/pkg/device/remotegpu"
 	"github.com/Project-HAMi/HAMi/pkg/scheduler/config"
 	"github.com/Project-HAMi/HAMi/pkg/tracing"
@@ -291,6 +292,9 @@ func schedulerOwnedAnnotationKeys() []string {
 		util.AssignedNodeAnnotations,
 		util.BindTimeAnnotations,
 		util.DeviceBindPhase,
+		util.AssignedTimeAnnotations,
+		util.AllocationIDAnnotation,
+		nvidia.MigAllocationsAnnotation,
 	}
 	for _, perDevice := range []map[string]string{device.InRequestDevices, device.SupportDevices} {
 		for _, key := range perDevice {
@@ -317,17 +321,23 @@ func schedulerOwnedAnnotation(pod *corev1.Pod) (string, bool) {
 	return "", false
 }
 
+func annotationChanged(oldPod, newPod *corev1.Pod, key string) bool {
+	oldValue, oldFound := oldPod.Annotations[key]
+	value, found := newPod.Annotations[key]
+	return oldFound != found || oldValue != value
+}
+
 // changedSchedulerOwnedAnnotation reports a scheduler-owned annotation the
 // update adds, rewrites or drops.
 func changedSchedulerOwnedAnnotation(oldPod, newPod *corev1.Pod) (string, bool) {
 	for _, key := range schedulerOwnedAnnotationKeys() {
-		if oldPod.Annotations[key] != newPod.Annotations[key] {
+		if annotationChanged(oldPod, newPod, key) {
 			return key, true
 		}
 	}
 	// Not in schedulerOwnedAnnotationKeys, so a pod created with this one is
 	// not denied: the webhook drops it unless the pod goes to another scheduler.
-	if oldPod.Annotations[tracing.TraceparentAnnotation] != newPod.Annotations[tracing.TraceparentAnnotation] {
+	if annotationChanged(oldPod, newPod, tracing.TraceparentAnnotation) {
 		return tracing.TraceparentAnnotation, true
 	}
 	return "", false

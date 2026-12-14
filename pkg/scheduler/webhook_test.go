@@ -1793,6 +1793,9 @@ func TestForgedAllocationAnnotationsDenied(t *testing.T) {
 		util.AssignedNodeAnnotations,
 		util.BindTimeAnnotations,
 		util.DeviceBindPhase,
+		util.AssignedTimeAnnotations,
+		util.AllocationIDAnnotation,
+		nvidia.MigAllocationsAnnotation,
 		device.InRequestDevices[nvidia.NvidiaGPUDevice],
 		device.SupportDevices[nvidia.NvidiaGPUDevice],
 	} {
@@ -1898,6 +1901,9 @@ func TestPatchedAllocationAnnotationsDenied(t *testing.T) {
 		util.AssignedNodeAnnotations,
 		util.BindTimeAnnotations,
 		util.DeviceBindPhase,
+		util.AssignedTimeAnnotations,
+		util.AllocationIDAnnotation,
+		nvidia.MigAllocationsAnnotation,
 		device.InRequestDevices[nvidia.NvidiaGPUDevice],
 		device.SupportDevices[nvidia.NvidiaGPUDevice],
 	} {
@@ -1953,6 +1959,69 @@ func TestSchedulerOwnedAnnotationRewriteDenied(t *testing.T) {
 			t.Fatal("dropping the allocation was allowed")
 		}
 	})
+}
+
+func TestSchedulerOwnedEmptyAnnotationUpdate(t *testing.T) {
+	initHAMiScheduler(t)
+	allowNodeWriters(t, "system:serviceaccount:hami-system:hami-scheduler")
+
+	for _, key := range []string{
+		util.AssignedNodeAnnotations,
+		util.AssignedTimeAnnotations,
+		util.AllocationIDAnnotation,
+		nvidia.MigAllocationsAnnotation,
+		device.InRequestDevices[nvidia.NvidiaGPUDevice],
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Run("add empty denied", func(t *testing.T) {
+				oldPod := scheduledGPUPod("hami-scheduler", nil)
+				newPod := scheduledGPUPod("hami-scheduler", map[string]string{key: ""})
+				resp := updatePod(t, oldPod, newPod, "kubernetes-admin")
+				if resp.Allowed {
+					t.Fatalf("adding empty %s was allowed", key)
+				}
+				if !strings.Contains(resp.Result.Message, key) {
+					t.Errorf("denial message %q does not name %s", resp.Result.Message, key)
+				}
+			})
+
+			t.Run("drop empty denied", func(t *testing.T) {
+				oldPod := scheduledGPUPod("hami-scheduler", map[string]string{key: ""})
+				newPod := scheduledGPUPod("hami-scheduler", nil)
+				resp := updatePod(t, oldPod, newPod, "kubernetes-admin")
+				if resp.Allowed {
+					t.Fatalf("dropping empty %s was allowed", key)
+				}
+				if !strings.Contains(resp.Result.Message, key) {
+					t.Errorf("denial message %q does not name %s", resp.Result.Message, key)
+				}
+			})
+
+			t.Run("unchanged empty allowed", func(t *testing.T) {
+				oldPod := scheduledGPUPod("hami-scheduler", map[string]string{
+					key:                      "",
+					"team.example.com/owner": "team-a",
+				})
+				newPod := scheduledGPUPod("hami-scheduler", map[string]string{
+					key:                      "",
+					"team.example.com/owner": "team-b",
+				})
+				resp := updatePod(t, oldPod, newPod, "kubernetes-admin")
+				if !resp.Allowed {
+					t.Fatalf("unrelated update with unchanged empty %s was denied: %v", key, resp.Result)
+				}
+			})
+
+			t.Run("add empty by scheduler allowed", func(t *testing.T) {
+				oldPod := scheduledGPUPod("hami-scheduler", nil)
+				newPod := scheduledGPUPod("hami-scheduler", map[string]string{key: ""})
+				resp := updatePod(t, oldPod, newPod, "system:serviceaccount:hami-system:hami-scheduler")
+				if !resp.Allowed {
+					t.Fatalf("scheduler adding empty %s was denied: %v", key, resp.Result)
+				}
+			})
+		})
+	}
 }
 
 // HAMi rewrites these itself after admission, so its own components must keep
